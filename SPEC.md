@@ -310,6 +310,8 @@ Missing or wrong header → HTTP `401` before dispatch. Opt-out for trusted-netw
 
 No token rotation without restart, no OAuth 2.1, no mTLS in v1.
 
+**Read keys.** `[[network.read_keys]]` entries (`name`, `sha256` of the bearer, `categories`, optional `deny_tags`) add scoped, read-only bearers alongside the full token. A bearer whose SHA-256 matches one is accepted on `/mcp` only (`403 this key only reads through /mcp` elsewhere), and its scope rides on the request: the tool wrapper refuses any tool but `search_tool`, `get_document_tool`, `list_documents_tool` and `get_catalog_tool` (`this key can only read`), and sets a context variable around the call that every read path adds to its query. In scope means: the document's category is one of `categories` (a document with no category never is), and none of its tags is in `deny_tags`, compared lowercased. Search filters before ranking, `get_document_tool` answers `None` for an out-of-scope id as for an unknown one, and the catalog counts only in-scope documents. Startup fails on a hash that isn't 64 hex characters, an empty `categories` or a repeated name.
+
 ### 13.2 Bind and safety rail
 
 Default bind: `127.0.0.1:8765`. `--host <ip>` to bind to other interfaces.
@@ -331,6 +333,12 @@ SQLite runs in WAL mode (multi-reader, single-writer). Writes retry `SQLITE_BUSY
 host = "127.0.0.1"
 port = 8765
 auth_token_file = "$ALEXANDRIA_HOME/auth_token"   # chmod 600
+
+[[network.read_keys]]            # optional, any number (13.1)
+name = "research-agent"
+sha256 = "<sha256 of the bearer>"
+categories = ["research"]
+deny_tags = ["personal"]
 ```
 
 Resolution order for each setting: CLI flag > env var > config file > default.

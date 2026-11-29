@@ -5,6 +5,7 @@ import struct
 from dataclasses import dataclass
 from typing import Literal, get_args
 
+from alexandria.scope import scope_sql
 from alexandria.catalog import display_title
 from alexandria.config import Config
 from alexandria.ingest.embed import embed_texts
@@ -82,10 +83,11 @@ def _eligible_rowids_subquery(
     limit (32766 in default builds). Both FTS5 and sqlite-vec accept it as
     ``rowid IN (...)``; sqlite-vec applies it before choosing the top k.
     """
-    if not category and not tags:
+    scope, scope_params = scope_sql("d")
+    if not category and not tags and not scope:
         return None
 
-    clauses: list[str] = []
+    clauses: list[str] = [scope] if scope else []
     params: list = []
     sql = "SELECT c.rowid FROM chunks c JOIN documents d ON d.id = c.doc_id"
 
@@ -101,10 +103,12 @@ def _eligible_rowids_subquery(
 
     if category:
         clauses.append("d.category = ?")
-        params.append(category)
-
     if clauses:
         sql += " WHERE " + " AND ".join(clauses)
+    # The tag join's params come first, then the WHERE's in clause order.
+    params.extend(scope_params)
+    if category:
+        params.append(category)
 
     return sql, params
 

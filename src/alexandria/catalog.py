@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
+from alexandria.scope import scope_sql
 from alexandria.originals import basename_from_source
 
 
@@ -75,8 +76,10 @@ def get_document(
     )
     if include_text:
         cols += ", extracted_text"
+    scope, scope_params = scope_sql("documents")
+    where = f"id = ? AND {scope}" if scope else "id = ?"
     row = conn.execute(
-        f"SELECT {cols} FROM documents WHERE id = ?", (doc_id,)
+        f"SELECT {cols} FROM documents WHERE {where}", (doc_id, *scope_params)
     ).fetchone()
     if row is None:
         return None
@@ -125,6 +128,10 @@ def list_documents(
         params.append(len(tags))
 
     where: list[str] = []
+    scope, scope_params = scope_sql("d")
+    if scope:
+        where.append(scope)
+        params.extend(scope_params)
     if category:
         where.append("d.category = ?")
         params.append(category)
@@ -163,20 +170,25 @@ def list_documents(
 
 
 def get_catalog(conn: sqlite3.Connection) -> CatalogSummary:
+    scope, params = scope_sql("d")
+    seen = f" WHERE {scope}" if scope else ""
     total_docs, total_bytes = conn.execute(
-        "SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM documents"
+        f"SELECT COUNT(*), COALESCE(SUM(d.bytes), 0) FROM documents d{seen}", params
     ).fetchone()
     categories = [
         {"name": row[0], "count": row[1]}
         for row in conn.execute(
-            "SELECT category, COUNT(*) FROM documents "
-            "WHERE category IS NOT NULL GROUP BY category ORDER BY COUNT(*) DESC"
+            f"SELECT d.category, COUNT(*) FROM documents d{seen or ' WHERE 1'} "
+            "AND d.category IS NOT NULL GROUP BY d.category ORDER BY COUNT(*) DESC",
+            params,
         )
     ]
     tag_rows = [
         {"name": row[0], "count": row[1]}
         for row in conn.execute(
-            "SELECT tag, COUNT(*) FROM tags GROUP BY tag ORDER BY COUNT(*) DESC"
+            f"SELECT t.tag, COUNT(*) FROM tags t JOIN documents d ON d.id = t.doc_id{seen} "
+            "GROUP BY t.tag ORDER BY COUNT(*) DESC",
+            params,
         )
     ]
     return CatalogSummary(
