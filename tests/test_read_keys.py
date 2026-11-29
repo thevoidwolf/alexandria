@@ -170,3 +170,22 @@ def test_the_full_token_is_unscoped_and_a_wrong_one_refused(client):
     assert full.status_code == 200 and full.json()["scoped"] is False
     assert client.get("/api/documents", headers={"Authorization": f"Bearer {FULL}"}).status_code == 200
     assert client.post("/mcp", json={}, headers={"Authorization": "Bearer nope"}).status_code == 401
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        'denied_tags = ["health"]\n',            # a misspelt key would drop the tag fence without a word
+        'categories = "research"\n',             # a string, not a list, would become single letters
+        'deny_tags = "health"\n',
+    ],
+)
+def test_a_read_key_with_a_mistake_fails_at_startup(home, monkeypatch, extra):
+    base = {"name": '"research-agent"', "sha256": f'"{_sha(READER)}"', "categories": '["research"]'}
+    key = "[[network.read_keys]]\n" + "".join(
+        f"{k} = {v}\n" for k, v in base.items() if not extra.startswith(f"{k} ")
+    ) + extra
+    (home / "config.toml").write_text(key)
+    monkeypatch.setenv("ALEXANDRIA_HOME", str(home))
+    with pytest.raises(ValueError, match="read_keys"):
+        load_config()

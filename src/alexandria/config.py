@@ -106,9 +106,20 @@ class ReadKey:
     deny_tags: tuple[str, ...] = ()
 
 
+_READ_KEY_FIELDS = {"name", "sha256", "categories", "deny_tags"}
+
+
 def _read_keys(raw: list) -> tuple[ReadKey, ...]:
     keys: list[ReadKey] = []
     for entry in raw or []:
+        # A read key is a fence: a misspelt field or a string for a list must stop startup, not loosen it.
+        unknown = set(entry) - _READ_KEY_FIELDS
+        if unknown:
+            raise ValueError(f"[[network.read_keys]] {entry.get('name')}: unknown field {sorted(unknown)}")
+        for field_name in ("categories", "deny_tags"):
+            value = entry.get(field_name, [])
+            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                raise ValueError(f"[[network.read_keys]] {entry.get('name')}: {field_name} must be a list of strings")
         key = ReadKey(
             name=str(entry["name"]),
             sha256=str(entry["sha256"]).lower(),
