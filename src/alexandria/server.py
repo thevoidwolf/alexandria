@@ -22,6 +22,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
+from alexandria.scope import SCOPED_TOOLS, Scope, current_scope
 from alexandria import anchors as _anchors
 from alexandria.catalog import get_catalog, get_document, list_documents
 from alexandria.classify import suggest_metadata, suggest_metadata_bulk
@@ -89,6 +90,15 @@ DESTRUCTIVE = ToolAnnotations(
 )
 
 
+def _request_scope() -> Scope | None:
+    """The read key scope the auth middleware put on this call's HTTP request, if any."""
+    try:
+        request = mcp.get_context().request_context.request
+    except (LookupError, ValueError):
+        return None  # not inside a request: stdio, tests, direct calls
+    return getattr(getattr(request, "state", None), "alexandria_scope", None)
+
+
 def _tool(annotations: ToolAnnotations):
     """Like ``@mcp.tool()``, but the tool body runs on a worker thread.
 
@@ -99,9 +109,17 @@ def _tool(annotations: ToolAnnotations):
     def deco(fn):
         @functools.wraps(fn)
         async def runner(*args, **kwargs):
-            return await anyio.to_thread.run_sync(
-                functools.partial(fn, *args, **kwargs)
-            )
+            # A read key's scope, from the request (HTTP) or already set (tests).
+            scope = _request_scope() or current_scope.get()
+            if scope is not None and fn.__name__ not in SCOPED_TOOLS:
+                raise PermissionError("this key can only read")
+            token = current_scope.set(scope)
+            try:
+                return await anyio.to_thread.run_sync(
+                    functools.partial(fn, *args, **kwargs)
+                )
+            finally:
+                current_scope.reset(token)
 
         mcp.tool(annotations=annotations)(runner)
         return fn
@@ -758,6 +776,7 @@ def build_http_app(
     cfg: Config | None = None,
     conn=None,
     lock: threading.Lock | None = None,
+    read_keys: tuple | None = None,
 ):
     """Return the Streamable HTTP MCP app, wrapped with path-aware auth.
 
@@ -799,11 +818,14 @@ def build_http_app(
         ):
             app.router.routes.append(route)
 
+    if read_keys is None:
+        read_keys = cfg.network.read_keys if cfg is not None else ()
     app.add_middleware(
         SmartAuthMiddleware,
         mcp_token=auth_token,
         session_secret=session_secret,
         no_auth=no_auth,
+        read_keys=read_keys,
     )
     return app
 

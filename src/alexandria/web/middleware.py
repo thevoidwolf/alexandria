@@ -17,11 +17,13 @@
 """
 from __future__ import annotations
 
+import hashlib
 import hmac
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse, RedirectResponse
 
+from alexandria.scope import Scope
 from alexandria.web.auth import COOKIE_NAME, verify_session
 from alexandria.web.signed_url import verify as verify_signed_url
 
@@ -36,18 +38,27 @@ class SmartAuthMiddleware(BaseHTTPMiddleware):
         mcp_token: str | None,
         session_secret: bytes | None,
         no_auth: bool,
+        read_keys: tuple = (),
     ) -> None:
         super().__init__(app)
         self._mcp_token = mcp_token
         self._session_secret = session_secret
         self._no_auth = no_auth
+        self._read_keys = read_keys
 
     async def dispatch(self, request, call_next):
         if self._no_auth:
             return await call_next(request)
 
         path = request.url.path
-        if path == "/mcp" or path.startswith("/mcp/"):
+        on_mcp = path == "/mcp" or path.startswith("/mcp/")
+        scope = self._read_key_scope(request)
+        if scope is not None:
+            if not on_mcp:
+                return JSONResponse({"error": "this key only reads through /mcp"}, status_code=403)
+            request.state.alexandria_scope = scope
+            return await call_next(request)
+        if on_mcp:
             return await self._require_bearer(request, call_next)
         if path.startswith("/api/"):
             return await self._require_bearer_or_cookie(request, call_next)
@@ -56,6 +67,23 @@ class SmartAuthMiddleware(BaseHTTPMiddleware):
         if path in _OPEN_PATHS or path.startswith("/static/"):
             return await call_next(request)
         return await self._require_session_or_redirect(request, call_next)
+
+    def _read_key_scope(self, request) -> Scope | None:
+        """The scope of the read key the bearer is, or None (no bearer, the full token, unknown)."""
+        hdr = request.headers.get("authorization", "")
+        if not hdr.startswith("Bearer ") or not self._read_keys:
+            return None
+        token = hdr[7:].strip().encode("utf-8")
+        if self._mcp_token and hmac.compare_digest(token, self._mcp_token.encode("utf-8")):
+            return None
+        digest = hashlib.sha256(token).hexdigest().encode("ascii")
+        for key in self._read_keys:
+            if hmac.compare_digest(digest, key.sha256.encode("ascii")):
+                return Scope(
+                    categories=frozenset(key.categories),
+                    deny_tags=frozenset(tag.lower() for tag in key.deny_tags),
+                )
+        return None
 
     def _bearer_ok(self, request) -> bool | None:
         """True if a valid bearer is present, False if wrong bearer, None if absent."""

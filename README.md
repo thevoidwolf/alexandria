@@ -274,6 +274,35 @@ On the client:
 }
 ```
 
+#### Read keys
+
+A read key is a second kind of bearer for an agent that should see only part of
+the corpus. Alexandria itself enforces it:
+
+- it sees only documents in the categories it names, and never one carrying a
+  denied tag (matched without regard to case) or one with no category;
+- it can call only `search_tool`, `get_document_tool`, `list_documents_tool`
+  and `get_catalog_tool`, and the catalog counts only what it can see; every
+  other tool answers `this key can only read`;
+- it works on `/mcp` only: the web UI, `/api/*` and `/files/*` answer `403`.
+
+The config holds the key's SHA-256, never the key:
+
+```sh
+openssl rand -hex 32                      # give this to the agent
+printf %s '<the key>' | sha256sum         # put this in config.toml
+```
+
+```toml
+[[network.read_keys]]
+name = "research-agent"
+sha256 = "<64 hex characters>"
+categories = ["research"]
+deny_tags = ["personal"]
+```
+
+The full token keeps working exactly as before.
+
 **TLS is out of scope for the app** — terminate at a reverse proxy. Sample
 Caddy config:
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -94,6 +95,37 @@ class ExtractorsConfig:
 
 
 @dataclass(frozen=True)
+class ReadKey:
+    """A bearer limited to some categories, never showing some tags, and read tools on /mcp only.
+
+    ``sha256`` is the hex SHA-256 of the bearer, so the config never holds the key itself.
+    """
+    name: str
+    sha256: str
+    categories: tuple[str, ...]
+    deny_tags: tuple[str, ...] = ()
+
+
+def _read_keys(raw: list) -> tuple[ReadKey, ...]:
+    keys: list[ReadKey] = []
+    for entry in raw or []:
+        key = ReadKey(
+            name=str(entry["name"]),
+            sha256=str(entry["sha256"]).lower(),
+            categories=tuple(entry.get("categories") or ()),
+            deny_tags=tuple(entry.get("deny_tags") or ()),
+        )
+        if not re.fullmatch(r"[0-9a-f]{64}", key.sha256):
+            raise ValueError(f"[[network.read_keys]] {key.name}: sha256 must be 64 hex characters")
+        if not key.categories:
+            raise ValueError(f"[[network.read_keys]] {key.name}: categories must name at least one")
+        if any(k.name == key.name for k in keys):
+            raise ValueError(f"[[network.read_keys]] {key.name}: the name is used twice")
+        keys.append(key)
+    return tuple(keys)
+
+
+@dataclass(frozen=True)
 class NetworkConfig:
     host: str = "127.0.0.1"
     port: int = 8765
@@ -107,6 +139,7 @@ class NetworkConfig:
                                              # responses for get_original. When unset,
                                              # falls back to "http://<host>:<port>" only
                                              # if host is loopback.
+    read_keys: tuple[ReadKey, ...] = ()      # [[network.read_keys]]: scoped, read-only bearers
 
 
 @dataclass(frozen=True)
@@ -225,6 +258,8 @@ def load(home: Path | None = None) -> Config:
     network_raw = dict(data.get("network") or {})
     if "allowed_hosts" in network_raw:
         network_raw["allowed_hosts"] = tuple(network_raw["allowed_hosts"] or ())
+    if "read_keys" in network_raw:
+        network_raw["read_keys"] = _read_keys(network_raw["read_keys"])
     network = NetworkConfig(**network_raw)
 
     web = WebConfig(**(data.get("web") or {}))
